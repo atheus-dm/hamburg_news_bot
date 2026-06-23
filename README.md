@@ -1,78 +1,78 @@
 # Hamburg News Bot
 
-Автоматический бот, который собирает новости и события по Гамбургу, генерирует двуязычные посты (RU + DE) через LLM и публикует их в Telegram и Facebook.
+Automatischer Bot, der Nachrichten und Veranstaltungen aus Hamburg sammelt, über LLM zweisprachige Beiträge (RU + DE) generiert und diese in Telegram und Facebook veröffentlicht.
 
-## Что делает проект
+## Was das Projekt macht
 
-- Собирает новости из RSS-источников и события из RSS + HTML-страниц.
-- Фильтрует нерелевантный/шумовой контент и дубликаты.
-- Генерирует текст постов через каскад LLM-моделей.
-- Форматирует контент отдельно под Telegram и Facebook.
-- Публикует в соцсети и ведет учет опубликованного и уже просмотренного контента.
+- Sammelt Nachrichten aus RSS-Quellen und Veranstaltungen aus RSS + HTML-Seiten.
+- Filtert irrelevanten/Rauschen-Inhalt und Duplikate.
+- Generiert Beitragstexte über ein Kaskaden-LLM-Modell.
+- Formatiert Inhalte separat für Telegram und Facebook.
+- Veröffentlicht in sozialen Netzwerken und führt Buch über veröffentlichte sowie bereits gesehene Inhalte.
 
-## Архитектура и поток данных
+## Architektur und Datenfluss
 
-Ниже базовый поток данных от первоисточника до соцсетей.
+Nachfolgend der grundlegende Datenfluss von der Quelle bis zu den sozialen Netzwerken.
 
-1. **Запуск приложения**
-   - Точка входа: `main.py`.
-   - Инициализируется логирование (ротация логов в `data/`).
-   - Инициализируется SQLite-база через `core/database.py:init_db()`.
-   - Запускается планировщик `core/scheduler.py:run()`.
+1. **Anwendungsstart**
+   - Einstiegspunkt: `main.py`.
+   - Logging wird initialisiert (Log-Rotation in `data/`).
+   - SQLite-Datenbank wird über `core/database.py:init_db()` initialisiert.
+   - Der Scheduler `core/scheduler.py:run()` wird gestartet.
 
-2. **Планировщик циклов**
-   - Файл: `core/scheduler.py`.
-   - Новости проверяются каждые `POLL_INTERVAL_NEWS`.
-   - События проверяются каждые `POLL_INTERVAL_EVENTS`.
-   - Есть лимит публикаций новостей за цикл: `MAX_POSTS_PER_CYCLE`.
-   - Есть пауза между публикациями: `PAUSE_BETWEEN_POSTS`.
-   - Раз в сутки выполняется очистка старых записей в БД.
+2. **Scheduler-Zyklen**
+   - Datei: `core/scheduler.py`.
+   - Nachrichten werden alle `POLL_INTERVAL_NEWS` abgerufen.
+   - Veranstaltungen werden alle `POLL_INTERVAL_EVENTS` abgerufen.
+   - Es gibt ein Limit für Nachrichtenveröffentlichungen pro Zyklus: `MAX_POSTS_PER_CYCLE`.
+   - Es gibt eine Pause zwischen Veröffentlichungen: `PAUSE_BETWEEN_POSTS`.
+   - Einmal täglich werden alte Einträge in der Datenbank bereinigt.
 
-3. **Сбор данных (ingestion)**
-   - **Новости (RSS):** `collectors/rss_collector.py`
-     - Использует список источников из `collectors/sources_config.py:RSS_SOURCES`.
-     - Загружает ленты, парсит, фильтрует junk URL/стоп-рубрики/старые записи.
-   - **События (RSS + HTML):** `collectors/events_collector.py`
-     - RSS-источники событий из `collectors/sources_config.py:EVENT_RSS_SOURCES`.
-     - Дополнительно парсит HTML: `https://www.hamburg.de/kultur/veranstaltungen`.
-     - Отсекает прошедшие события и дубликаты.
+3. **Datensammlung (Ingestion)**
+   - **Nachrichten (RSS):** `collectors/rss_collector.py`
+     - Verwendet die Quellenliste aus `collectors/sources_config.py:RSS_SOURCES`.
+     - Lädt Feeds, parst sie, filtert Junk-URLs/Stopp-Rubriken/ältere Einträge.
+   - **Veranstaltungen (RSS + HTML):** `collectors/events_collector.py`
+     - RSS-Quellen für Veranstaltungen aus `collectors/sources_config.py:EVENT_RSS_SOURCES`.
+     - Zusätzlich HTML-Parsing von: `https://www.hamburg.de/kultur/veranstaltungen`.
+     - Filtert vergangene Veranstaltungen und Duplikate heraus.
 
-4. **Дедупликация и хранение**
-   - Файл: `core/database.py` (SQLite, база `data/seen.db`).
-   - Таблицы:
-     - `seen_items` — что уже обработано (hash URL + hash title + timestamp).
-     - `published_posts` — факт публикации по платформам.
-   - Важный нюанс: `mark_seen(...)` вызывается на этапе коллектора, поэтому элемент считается "виденным" до этапа публикации.
+4. **Deduplizierung und Speicherung**
+   - Datei: `core/database.py` (SQLite, Datenbank `data/seen.db`).
+   - Tabellen:
+     - `seen_items` — was bereits verarbeitet wurde (Hash URL + Hash Titel + Zeitstempel).
+     - `published_posts` — Veröffentlichungsstatus pro Plattform.
+   - Wichtiger Hinweis: `mark_seen(...)` wird bereits im Collector aufgerufen, daher gilt ein Element bereits als "gesehen", bevor es zur Veröffentlichung kommt.
 
-5. **Генерация поста нейросетью (LLM)**
-   - Файл: `core/llm_client.py`.
-   - Публичные функции:
+5. **Beitragsgenerierung durch KI (LLM)**
+   - Datei: `core/llm_client.py`.
+   - Öffentliche Funktionen:
      - `generate_news_post(...)`
      - `generate_event_post(...)`
-   - Каскад fallback-моделей:
+   - Kaskade mit Fallback-Modellen:
      1. Gemini
      2. Mistral Small
      3. Mistral Large
      4. Groq (Llama)
-   - После генерации выполняется постобработка:
-     - чистка артефактов,
-     - фильтрация запрещенных хэштегов,
-     - валидация наличия RU/DE блоков.
+   - Nach der Generierung wird eine Nachbearbeitung durchgeführt:
+     - Bereinigung von Artefakten,
+     - Filterung verbotener Hashtags,
+     - Validierung auf Vorhandensein von RU/DE-Blöcken.
 
-6. **Форматирование под платформу**
-   - Файл: `publishers/formatter.py`.
+6. **Plattformspezifische Formatierung**
+   - Datei: `publishers/formatter.py`.
    - `for_telegram(...)`:
-     - конвертирует/нормализует ссылки, готовит HTML-текст, подчищает структуру.
+     - konvertiert/normalisiert Links, bereitet HTML-Text auf, bereinigt die Struktur.
    - `for_facebook(...)`:
-     - подготавливает plain text и отдельный `link` для карточки Facebook.
+     - bereitet Klartext und einen separaten `link` für die Facebook-Karte vor.
 
-7. **Публикация в соцсети**
+7. **Veröffentlichung in sozialen Netzwerken**
    - Telegram: `publishers/telegram_publisher.py` (`send(...)`).
    - Facebook: `publishers/facebook_publisher.py` (`post(...)`).
-   - Оба publisher вызываются из `core/scheduler.py:_publish(...)`.
-   - При успехе фиксируется публикация в `published_posts`.
+   - Beide Publisher werden von `core/scheduler.py:_publish(...)` aufgerufen.
+   - Bei Erfolg wird die Veröffentlichung in `published_posts` festgehalten.
 
-## Структура проекта
+## Projektstruktur
 
 ```text
 hamburg-bot-final/
@@ -97,31 +97,31 @@ hamburg-bot-final/
    └─ bot_errors.log
 ```
 
-## Используемые библиотеки
+## Verwendete Bibliotheken
 
-Зависимости зафиксированы в `requirements.txt`:
+Die Abhängigkeiten sind in `requirements.txt` festgehalten:
 
-- `feedparser` — парсинг RSS-лент.
-- `httpx` — HTTP-клиент для источников, LLM API и соцсетей.
-- `python-dotenv` — загрузка переменных окружения из `.env`.
-- `google-generativeai` — доступ к моделям Gemini.
-- `groq` — доступ к Groq API.
-- `beautifulsoup4` + `lxml` — HTML-парсинг событий.
-- `huggingface-hub` — присутствует в зависимостях, но в текущем коде напрямую не используется.
+- `feedparser` — Parsing von RSS-Feeds.
+- `httpx` — HTTP-Client für Quellen, LLM-API und soziale Netzwerke.
+- `python-dotenv` — Laden von Umgebungsvariablen aus `.env`.
+- `google-generativeai` — Zugriff auf Gemini-Modelle.
+- `groq` — Zugriff auf Groq-API.
+- `beautifulsoup4` + `lxml` — HTML-Parsing für Veranstaltungen.
+- `huggingface-hub` — in den Abhängigkeiten vorhanden, wird aber im aktuellen Code nicht direkt verwendet.
 
-## Где лежат настройки API и промпты KI
+## Wo die API-Einstellungen und KI-Prompts liegen
 
-### 1) Переменные окружения (API ключи и токены)
+### 1) Umgebungsvariablen (API-Schlüssel und Tokens)
 
-- Файл: `.env`.
-- Используются в коде через `load_dotenv()`:
+- Datei: `.env`.
+- Werden im Code über `load_dotenv()` verwendet:
   - `core/llm_client.py`
   - `publishers/telegram_publisher.py`
   - `publishers/facebook_publisher.py`
 
-Ключевые переменные:
+Wichtige Variablen:
 
-- LLM API:
+- LLM-API:
   - `GEMINI_API_KEY`
   - `MISTRAL_API_KEY`
   - `GROQ_API_KEY`
@@ -132,74 +132,74 @@ hamburg-bot-final/
   - `FACEBOOK_PAGE_ID`
   - `FACEBOOK_PAGE_TOKEN`
 
-Также в `.env` могут быть дополнительные/резервные ключи (например для других провайдеров), но они не обязательно используются текущим кодом.
+Im `.env` können zusätzliche/reserve Schlüssel vorhanden sein, die aber nicht zwingend vom aktuellen Code genutzt werden.
 
-### 2) Конфигурация моделей (какая нейросеть и в каком порядке)
+### 2) Modellkonfiguration (welches KI-Modell und in welcher Reihenfolge)
 
-- Файл: `core/llm_client.py`.
-- Константа `MODELS` определяет:
-  - порядок fallback,
+- Datei: `core/llm_client.py`.
+- Die Konstante `MODELS` definiert:
+  - die Fallback-Reihenfolge,
   - `provider`,
-  - `id` модели,
-  - лимиты и паузы.
+  - `id` des Modells,
+  - Limits und Pausen.
 
-### 3) Промпты для KI/LLM
+### 3) Prompts für die KI/LLM
 
-- Файл: `core/llm_client.py`.
-- Константы:
-  - `NEWS_PROMPT` — шаблон генерации новостного поста.
-  - `EVENT_PROMPT` — шаблон генерации поста события/курса.
+- Datei: `core/llm_client.py`.
+- Konstanten:
+  - `NEWS_PROMPT` — Vorlage für die Generierung von Nachrichtenbeiträgen.
+  - `EVENT_PROMPT` — Vorlage für die Generierung von Veranstaltungsbeiträgen.
 
-Сейчас промпты хранятся прямо в коде, а не во внешних файлах.
+Die Prompts sind derzeit direkt im Code hinterlegt und nicht in externen Dateien.
 
-### 4) Конфиг источников данных
+### 4) Konfiguration der Datenquellen
 
-- Файл: `collectors/sources_config.py`.
-- Здесь задаются:
+- Datei: `collectors/sources_config.py`.
+- Hier werden definiert:
   - `RSS_SOURCES`,
   - `EVENT_RSS_SOURCES`,
-  - правила фильтрации (`STOP_TITLES`, ключевые слова, banned hashtags),
-  - интервалы/лимиты (`POLL_INTERVAL_NEWS`, `POLL_INTERVAL_EVENTS`, и т.д.).
+  - Filterregeln (`STOP_TITLES`, Schlüsselwörter, verbotene Hashtags),
+  - Intervalle/Limits (`POLL_INTERVAL_NEWS`, `POLL_INTERVAL_EVENTS` usw.).
 
-## Быстрый запуск
+## Schnellstart
 
-1. Установить Python 3.11+ (рекомендуется).
-2. Создать и активировать виртуальное окружение.
-3. Установить зависимости:
+1. Python 3.11+ installieren (empfohlen).
+2. Virtuelle Umgebung erstellen und aktivieren.
+3. Abhängigkeiten installieren:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-4. Создать/заполнить `.env` необходимыми ключами.
-5. Запустить бота:
+4. `.env` mit den erforderlichen Schlüsseln erstellen/befüllen.
+5. Bot starten:
 
 ```bash
 python main.py
 ```
 
-## Логи и данные
+## Logs und Daten
 
-- Логи: `data/bot.log`, `data/bot_errors.log`.
-- База дедупликации: `data/seen.db` (создается автоматически).
-- Логи ротируются автоматически через `RotatingFileHandler`.
+- Logs: `data/bot.log`, `data/bot_errors.log`.
+- Deduplizierungsdatenbank: `data/seen.db` (wird automatisch erstellt).
+- Logs werden automatisch über `RotatingFileHandler` rotiert.
 
-## Важно по безопасности
+## Wichtige Sicherheitshinweise
 
-- `.env` содержит чувствительные данные (API-ключи/токены), его нельзя коммитить в публичный репозиторий.
-- Логи могут содержать диагностическую информацию по API-запросам, их тоже лучше исключить из VCS.
-- Если ключи уже попадали в историю или внешние каналы, их нужно немедленно ротировать у провайдеров.
+- `.env` enthält sensible Daten (API-Schlüssel/Tokens) und darf nicht in öffentliche Repositories committet werden.
+- Logs können diagnostische Informationen zu API-Anfragen enthalten; auch diese sollten besser aus der Versionskontrolle ausgeschlossen werden.
+- Falls Schlüssel bereits in den Verlauf oder externe Kanäle gelangt sind, müssen sie umgehend bei den Anbietern rotiert werden.
 
-## Базовый контекст для дальнейшей разработки
+## Grundlegender Kontext für die Weiterentwicklung
 
-Это текущая рабочая архитектура, от которой удобно отталкиваться:
+Dies ist die aktuelle funktionierende Architektur, von der aus man gut weiterarbeiten kann:
 
-- `collectors` отвечают за качество входящих данных.
-- `core` отвечает за дедупликацию, планирование и генерацию через LLM.
-- `publishers` отвечают за платформенный формат и доставку в каналы.
+- `collectors` sind verantwortlich für die Qualität der eingehenden Daten.
+- `core` ist verantwortlich für Deduplizierung, Planung und Generierung über LLM.
+- `publishers` sind verantwortlich für plattformspezifische Formatierung und Zustellung in die Kanäle.
 
-Именно эти три слоя определяют, где вносить изменения при новых требованиях:
+Diese drei Schichten bestimmen, wo Änderungen bei neuen Anforderungen vorgenommen werden:
 
-- новые источники -> `collectors/sources_config.py` + коллекторы,
-- изменение стиля/качества текста -> `core/llm_client.py` (промпты, каскад),
-- изменение вида/поведения публикации -> `publishers/formatter.py` и publishers.
+- neue Quellen -> `collectors/sources_config.py` + Collector-Klassen,
+- Änderung von Stil/Textqualität -> `core/llm_client.py` (Prompts, Kaskade),
+- Änderung von Format/Verhalten der Veröffentlichung -> `publishers/formatter.py` und Publisher-Klassen.
